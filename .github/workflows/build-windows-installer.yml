@@ -1,0 +1,49 @@
+name: Build Windows Standalone Installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create venv and install dependencies
+        shell: cmd
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          .venv\Scripts\python.exe -m pip install -e .
+          .venv\Scripts\python.exe -m pip install pyinstaller
+
+      - name: Build Windows standalone installer
+        shell: cmd
+        run: call deploy\21_build_agent_exe.bat /quiet
+
+      - name: Publish the installer as release v<version> (the agent's /update reads the latest release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Select-String -Path src/alethic/__init__.py -Pattern '__version__ = "(.+?)"').Matches[0].Groups[1].Value
+          $tag = "v$v"
+          $sha = (Get-FileHash dist/alethic-agent-setup.exe -Algorithm SHA256).Hash.ToLower()
+          $notes = "Alethic Agent $v for Windows. Already installed? Type /update inside Alethic; your models stay.`n`nsha256: $sha"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Alethic Agent $v" --notes "$notes" --latest
+          } else {
+            gh release edit $tag --notes "$notes"
+          }
+          gh release upload $tag dist/alethic-agent-setup.exe --clobber
